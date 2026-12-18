@@ -24,8 +24,27 @@ check_connection() {
 
 # Function to send notification
 send_notification() {
-    if [ "$notifications_enabled" = true ]; then
-        notify-send -u normal "Internet Status" "$1" -i network-wireless
+    local urgency=$1 title=$2 message=$3
+    local urgency_byte=1
+
+    if [ "$notifications_enabled" = false ]; then
+        return
+    fi
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u "$urgency" -i network-wireless -- "$title" "$message"
+    elif command -v gdbus >/dev/null 2>&1; then
+        if [ "$urgency" = critical ]; then
+            urgency_byte=2
+        fi
+        gdbus call --session --timeout 5 --dest org.freedesktop.Notifications \
+            --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.Notify -- \
+            "Ping Monitor" 0 network-wireless "$title" "$message" '[]' \
+            "{'urgency': <byte $urgency_byte>}" -1 >/dev/null
+    else
+        echo 'Desktop notifications require notify-send or gdbus. On Lubuntu, install libnotify-bin to get notify-send.' >&2
+        notifications_enabled=false
     fi
 }
 
@@ -43,7 +62,7 @@ cleanup() {
     echo "Press Enter to close this terminal"
 
     # Show final notification
-    notify-send -u critical "Internet Monitor Stopped" "Final status: Internet is $current_state"
+    send_notification critical "Internet Monitor Stopped" "Final status: Internet is $current_state"
 
     exit 0
 }
@@ -59,8 +78,8 @@ echo "-----------------------------------"
 # Initial check
 current_state=$(check_connection)
 echo "Initial status: Internet is $current_state"
-set_terminal_title $current_state
-send_notification "$current_state"
+set_terminal_title "$current_state"
+send_notification normal "Internet Status" "$current_state"
 last_state="$current_state"
 
 # Main monitoring loop
@@ -72,8 +91,8 @@ while true; do
     # Only notify on state change
     if [ "$current_state" != "$last_state" ]; then
         echo "[$(date '+%H:%M:%S')] Status changed: $last_state -> $current_state"
-        send_notification "$current_state"
-        set_terminal_title $current_state
+        send_notification normal "Internet Status" "$current_state"
+        set_terminal_title "$current_state"
         last_state="$current_state"
     fi
 done
